@@ -257,7 +257,10 @@
         <span>Hedef:</span><strong>${escapeHtml(v.destination || '-')}</strong>
         <span>CPA / TCPA:</span><strong>${v.cpaNM !== null ? `${v.cpaNM} NM / ${v.tcpaMin} dk` : '-'}</strong>
       </div>
-      <a class="popup-photo-link" href="https://www.vesselfinder.com/vessels/details/${encodeURIComponent(v.mmsi)}" target="_blank" rel="noopener">📷 VesselFinder'da Fotoğraf & Detay →</a>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <a class="popup-photo-link" href="https://www.marinetraffic.com/en/ais/details/ships/mmsi:${encodeURIComponent(v.mmsi)}" target="_blank" rel="noopener">📷 MarineTraffic</a>
+        <a class="popup-photo-link" href="https://www.vesselfinder.com/?mmsi=${encodeURIComponent(v.mmsi)}" target="_blank" rel="noopener">🚢 VesselFinder</a>
+      </div>
     `;
   }
 
