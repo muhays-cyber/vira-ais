@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=4" />
+  <link rel="stylesheet" href="/styles.css?v=9" />
 </head>
 <body>
   <div id="map"></div>
@@ -71,9 +71,26 @@
     <button id="btnSilenceAlarm" class="btn btn-danger-outline owner-only">Sustur</button>
   </div>
 
+  <!-- Route Planner Bar -->
+  <div id="routeBar" class="route-bar hidden">
+    <div class="route-stats">
+      <strong id="routeDistVal">0.00 NM</strong>
+      <span id="routeEtaVal" class="muted">0 dk</span>
+      <span id="routeBrgVal" class="muted">--°</span>
+      <button id="btnRouteSpeed" class="pill-btn" title="Seyir hızını değiştir">6 kn</button>
+    </div>
+    <div class="route-actions">
+      <button id="btnRouteUndo" class="btn btn-ghost btn-xs" title="Son noktayı geri al">↩</button>
+      <button id="btnRouteGpx" class="btn btn-ghost btn-xs" title="Rotayı GPX indir">GPX</button>
+      <button id="btnRouteClear" class="btn btn-danger btn-xs" title="Rotayı sil">Sil</button>
+      <button id="btnRouteDone" class="btn btn-primary btn-xs">Bitir</button>
+    </div>
+  </div>
+
   <!-- Map Floating Controls -->
   <div class="map-controls">
     <button id="btnFollow" class="map-btn" title="Tekneyi ortala ve takip et">🎯</button>
+    <button id="btnRouteMode" class="map-btn" title="Rota çiz (mesafe, kerteriz, ETA)">📐</button>
     <button id="btnWindLayer" class="map-btn active" title="Haritada canlı rüzgar akışı">💨</button>
     <button id="btnSeamark" class="map-btn active" title="OpenSeaMap Deniz İşaretleri">⚓</button>
     <button id="btnBaseLayer" class="map-btn" title="Harita katmanını değiştir (Koyu / Standart / Uydu)">🗺️</button>
@@ -420,6 +437,6 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/app.js?v=8"></script>
+  <script src="/app.js?v=9"></script>
 </body>
 </html>

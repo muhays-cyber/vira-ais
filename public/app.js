@@ -22,6 +22,21 @@
   let windLayerVisible = true;
   let activeWindSlot = null;
 
+  // Keep floating controls cleanly below top bar on all devices (iPhone safe area, 2-row header, etc.)
+  function syncTopBarLayout() {
+    const topBar = document.querySelector('.top-bar');
+    if (!topBar) return;
+    const bottom = Math.ceil(topBar.getBoundingClientRect().bottom) + 10;
+    const controls = document.querySelector('.map-controls');
+    if (controls) controls.style.top = `${bottom}px`;
+    const routeBar = document.getElementById('routeBar');
+    if (routeBar) routeBar.style.top = `${bottom}px`;
+    const alarm = document.getElementById('anchorAlarmBanner');
+    if (alarm) alarm.style.top = `${bottom}px`;
+  }
+  window.addEventListener('resize', syncTopBarLayout);
+  setTimeout(syncTopBarLayout, 50);
+
   // --- Map Setup ---
   const map = L.map('map', {
     zoomControl: false,
@@ -641,7 +656,104 @@
     document.getElementById('btnSim').classList.toggle('active', Boolean(state.simActive));
   }
 
-  // --- Weather & Wind Forecast ---
+  // --- Weather & Wind Forecast (with direct client-side Open-Meteo fallback if server IP is rate-limited) ---
+  const TR_WINDS = [
+    { name: 'Yıldız', abbr: 'N' }, { name: 'Poyraz', abbr: 'NE' },
+    { name: 'Gündoğusu', abbr: 'E' }, { name: 'Keşişleme', abbr: 'SE' },
+    { name: 'Kıble', abbr: 'S' }, { name: 'Lodos', abbr: 'SW' },
+    { name: 'Batı', abbr: 'W' }, { name: 'Karayel', abbr: 'NW' },
+  ];
+  const MODEL_META = {
+    best_match: { label: 'Otomatik', detail: 'En Yüksek Çözünürlük' },
+    ecmwf_ifs025: { label: 'ECMWF', detail: 'ECMWF IFS 0.25°' },
+    icon_seamless: { label: 'ICON', detail: 'DWD ICON-EU (7 km)' },
+    gfs_seamless: { label: 'GFS', detail: 'NOAA GFS' },
+  };
+  function clientWindTR(deg) { return TR_WINDS[Math.round((((deg % 360) + 360) % 360) / 45) % 8]; }
+  function clientBeaufort(kn) {
+    const lims = [1, 4, 7, 11, 17, 22, 28, 34, 41, 48, 56, 64];
+    let b = 0; for (const l of lims) { if (kn >= l) b++; else break; } return b;
+  }
+  function clientBftLabel(b) {
+    return ['Sakin','Hafif Esinti','Hafif Rüzgar','Tatlı Rüzgar','Orta Rüzgar','Fırtınamsı','Kuvvetli','Sert Rüzgar','Fırtına','Kuvvetli Fırtına','Tam Fırtına','Şiddetli Fırtına','Kasırga'][Math.min(b, 12)];
+  }
+  function clientWeatherCode(c) {
+    const n = Number(c);
+    if (n === 0) return { icon: '☀️', text: 'Açık' };
+    if (n <= 2) return { icon: '⛅', text: 'Az Bulutlu' };
+    if (n === 3) return { icon: '☁️', text: 'Bulutlu' };
+    if (n === 45 || n === 48) return { icon: '🌫️', text: 'Sisli' };
+    if (n >= 51 && n <= 67) return { icon: '🌧️', text: 'Yağmurlu' };
+    if (n >= 80 && n <= 82) return { icon: '🌦️', text: 'Sağanak' };
+    if (n >= 95) return { icon: '⛈️', text: 'Gök Gürültülü' };
+    return { icon: '🌤️', text: 'Parçalı Bulutlu' };
+  }
+
+  async function fetchWeatherDirectClient(lat, lon, model) {
+    const mParam = model === 'best_match' ? '' : `&models=${encodeURIComponent(model)}`;
+    const wUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,pressure_msl,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,pressure_msl,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kn&forecast_days=8&timezone=auto${mParam}`;
+    const mUrl = `https://marine-api.open-meteo.com/v1/marine?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=wave_height,wave_direction,wave_period&hourly=wave_height,wave_direction,wave_period&forecast_days=7&timezone=auto`;
+    const [wRes, mRes] = await Promise.allSettled([
+      fetch(wUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))),
+      fetch(mUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))),
+    ]);
+    if (wRes.status !== 'fulfilled') throw new Error('Open-Meteo erişilemedi');
+    const w = wRes.value;
+    const m = mRes.status === 'fulfilled' ? mRes.value : null;
+    const cw = w.current || {};
+    const cm = (m && m.current) || {};
+    const wKn = Number((cw.wind_speed_10m || 0).toFixed(1));
+    const gKn = Number((cw.wind_gusts_10m || wKn).toFixed(1));
+    const wDir = Math.round(cw.wind_direction_10m || 0);
+    const wInfo = clientWindTR(wDir);
+    const bft = clientBeaufort(wKn);
+    const wc = clientWeatherCode(cw.weather_code);
+    const current = {
+      time: cw.time, windKn: wKn, gustKn: gKn, windDir: wDir,
+      windName: wInfo.name, windAbbr: wInfo.abbr, beaufort: bft, beaufortLabel: clientBftLabel(bft),
+      tempC: cw.temperature_2m != null ? Number(cw.temperature_2m.toFixed(1)) : null,
+      pressureHpa: cw.pressure_msl != null ? Math.round(cw.pressure_msl) : null,
+      weatherIcon: wc.icon, weatherText: wc.text,
+      waveHeightM: typeof cm.wave_height === 'number' ? Number(cm.wave_height.toFixed(2)) : null,
+      waveDir: typeof cm.wave_direction === 'number' ? Math.round(cm.wave_direction) : null,
+      wavePeriodS: typeof cm.wave_period === 'number' ? Number(cm.wave_period.toFixed(1)) : null,
+    };
+    const mMap = new Map();
+    if (m && m.hourly && Array.isArray(m.hourly.time)) {
+      m.hourly.time.forEach((t, idx) => mMap.set(t, {
+        waveHeightM: m.hourly.wave_height?.[idx] ?? null,
+        wavePeriodS: m.hourly.wave_period?.[idx] ?? null,
+      }));
+    }
+    const times = (w.hourly && w.hourly.time) || [];
+    const prefix = cw.time ? cw.time.slice(0, 13) : new Date().toISOString().slice(0, 13);
+    let sIdx = times.findIndex((t) => t.slice(0, 13) >= prefix);
+    if (sIdx < 0) sIdx = 0;
+    const hourly = [];
+    for (let i = sIdx; i < Math.min(times.length, sIdx + 169); i++) {
+      const sp = w.hourly.wind_speed_10m?.[i];
+      if (sp == null) continue;
+      const spd = Number(sp.toFixed(1));
+      const gst = Number((w.hourly.wind_gusts_10m?.[i] ?? spd).toFixed(1));
+      const dir = Math.round(w.hourly.wind_direction_10m?.[i] || 0);
+      const wi = clientWindTR(dir);
+      const bf = clientBeaufort(spd);
+      const cd = clientWeatherCode(w.hourly.weather_code?.[i]);
+      const mar = mMap.get(times[i]) || {};
+      hourly.push({
+        time: times[i], offsetHours: i - sIdx, windKn: spd, gustKn: gst, windDir: dir,
+        windName: wi.name, windAbbr: wi.abbr, beaufort: bf, beaufortLabel: clientBftLabel(bf),
+        tempC: w.hourly.temperature_2m?.[i] != null ? Number(w.hourly.temperature_2m[i].toFixed(1)) : null,
+        pressureHpa: w.hourly.pressure_msl?.[i] != null ? Math.round(w.hourly.pressure_msl[i]) : null,
+        weatherIcon: cd.icon, weatherText: cd.text,
+        waveHeightM: typeof mar.waveHeightM === 'number' ? Number(mar.waveHeightM.toFixed(2)) : null,
+        wavePeriodS: typeof mar.wavePeriodS === 'number' ? Number(mar.wavePeriodS.toFixed(1)) : null,
+      });
+    }
+    const meta = MODEL_META[model] || MODEL_META.best_match;
+    return { lat, lon, model, modelLabel: meta.label, modelDetail: meta.detail, current, hourly };
+  }
+
   function windIntensityColor(kn) {
     if (kn < 8) return '#10b981';
     if (kn < 15) return '#22d3ee';
@@ -671,14 +783,21 @@
       return;
     }
     try {
-      const res = await fetch(`/api/weather?lat=${lat}&lon=${lon}&model=${encodeURIComponent(selectedWeatherModel)}`);
-      if (!res.ok) throw new Error('Hava verisi alınamadı');
-      weatherData = await res.json();
+      // Fetch directly from Open-Meteo in the browser (uses user's own IP, avoids shared cloud IP 429s)
+      weatherData = await fetchWeatherDirectClient(lat, lon, selectedWeatherModel);
       lastWeatherCoords = { lat, lon };
       renderWeather();
-    } catch (err) {
-      console.warn('[weather]', err.message);
-      document.getElementById('valWind').textContent = 'Veri yok';
+    } catch (_) {
+      try {
+        const res = await fetch(`/api/weather?lat=${lat}&lon=${lon}&model=${encodeURIComponent(selectedWeatherModel)}`);
+        if (!res.ok) throw new Error('Hava verisi alınamadı');
+        weatherData = await res.json();
+        lastWeatherCoords = { lat, lon };
+        renderWeather();
+      } catch (err) {
+        console.warn('[weather]', err.message);
+        document.getElementById('valWind').textContent = 'Veri yok';
+      }
     }
   }
 
@@ -1403,6 +1522,142 @@
     wCtx.globalAlpha = 1;
   }
   requestAnimationFrame(animateWind);
+
+  // --- Interactive Nautical Route Planner (Waypoints, NM, Bearing, ETA, GPX) ---
+  let routeMode = false;
+  let routeWaypoints = []; // [{ lat, lon, marker }]
+  const ROUTE_SPEEDS = [5, 6, 8, 10, 12];
+  let routeSpeedIdx = 1; // 6 kn default
+  const routePolyline = L.polyline([], {
+    color: '#fbbf24',
+    weight: 3.5,
+    dashArray: '8, 6',
+    opacity: 0.95,
+  }).addTo(map);
+
+  function haversineNMClient(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+    return (2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))) / 1852;
+  }
+
+  function bearingDegClient(lat1, lon1, lat2, lon2) {
+    const f1 = (lat1 * Math.PI) / 180;
+    const f2 = (lat2 * Math.PI) / 180;
+    const dl = ((lon2 - lon1) * Math.PI) / 180;
+    const y = Math.sin(dl) * Math.cos(f2);
+    const x = Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl);
+    return (Math.round((Math.atan2(y, x) * 180) / Math.PI) + 360) % 360;
+  }
+
+  function updateRouteSummary() {
+    routePolyline.setLatLngs(routeWaypoints.map((w) => [w.lat, w.lon]));
+    let totalNM = 0;
+    let lastBrg = null;
+    for (let i = 1; i < routeWaypoints.length; i++) {
+      const a = routeWaypoints[i - 1];
+      const b = routeWaypoints[i];
+      totalNM += haversineNMClient(a.lat, a.lon, b.lat, b.lon);
+      lastBrg = bearingDegClient(a.lat, a.lon, b.lat, b.lon);
+    }
+    const speedKn = ROUTE_SPEEDS[routeSpeedIdx];
+    const totalMin = Math.round((totalNM / speedKn) * 60);
+    const hrs = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    const etaStr = hrs > 0 ? `${hrs}s ${mins}dk` : `${mins} dk`;
+
+    document.getElementById('routeDistVal').textContent = `${totalNM.toFixed(2)} NM`;
+    document.getElementById('routeEtaVal').textContent = `~${etaStr}`;
+    document.getElementById('routeBrgVal').textContent = lastBrg !== null ? `${String(lastBrg).padStart(3, '0')}°` : '--°';
+    document.getElementById('btnRouteSpeed').textContent = `${speedKn} kn`;
+
+    // Re-number waypoint markers
+    routeWaypoints.forEach((wp, idx) => {
+      const el = wp.marker.getElement();
+      if (el) el.textContent = idx + 1;
+    });
+  }
+
+  function addWaypoint(lat, lon) {
+    const idx = routeWaypoints.length + 1;
+    const marker = L.marker([lat, lon], {
+      draggable: true,
+      icon: L.divIcon({
+        className: 'wp-marker',
+        iconSize: [22, 22],
+        iconAnchor: [11, 11],
+        html: `${idx}`,
+      }),
+    }).addTo(map);
+    const wp = { lat, lon, marker };
+    marker.on('drag', (ev) => {
+      const ll = ev.target.getLatLng();
+      wp.lat = ll.lat;
+      wp.lon = ll.lng;
+      updateRouteSummary();
+    });
+    routeWaypoints.push(wp);
+    updateRouteSummary();
+  }
+
+  function clearRoute() {
+    routeWaypoints.forEach((wp) => map.removeLayer(wp.marker));
+    routeWaypoints = [];
+    updateRouteSummary();
+  }
+
+  function toggleRouteMode(forceState) {
+    routeMode = typeof forceState === 'boolean' ? forceState : !routeMode;
+    document.getElementById('btnRouteMode').classList.toggle('active', routeMode);
+    document.getElementById('routeBar').classList.toggle('hidden', !routeMode && routeWaypoints.length === 0);
+    map.getContainer().style.cursor = routeMode ? 'crosshair' : '';
+    syncTopBarLayout();
+    if (routeMode) {
+      showToast('Rota çizimi açık: Haritaya dokunarak noktalar ekleyin.');
+    }
+  }
+
+  map.on('click', (e) => {
+    if (!routeMode) return;
+    addWaypoint(e.latlng.lat, e.latlng.lng);
+  });
+
+  document.getElementById('btnRouteMode').addEventListener('click', () => toggleRouteMode());
+  document.getElementById('btnRouteDone').addEventListener('click', () => toggleRouteMode(false));
+  document.getElementById('btnRouteUndo').addEventListener('click', () => {
+    const last = routeWaypoints.pop();
+    if (last) map.removeLayer(last.marker);
+    updateRouteSummary();
+  });
+  document.getElementById('btnRouteClear').addEventListener('click', () => {
+    clearRoute();
+    if (!routeMode) document.getElementById('routeBar').classList.add('hidden');
+    showToast('Rota temizlendi.');
+  });
+  document.getElementById('btnRouteSpeed').addEventListener('click', () => {
+    routeSpeedIdx = (routeSpeedIdx + 1) % ROUTE_SPEEDS.length;
+    updateRouteSummary();
+  });
+  document.getElementById('btnRouteGpx').addEventListener('click', () => {
+    if (routeWaypoints.length < 2) {
+      showToast('GPX indirmek için en az 2 nokta ekleyin.');
+      return;
+    }
+    const rtepts = routeWaypoints
+      .map((w, i) => `    <rtept lat="${w.lat.toFixed(6)}" lon="${w.lon.toFixed(6)}"><name>WP${i + 1}</name></rtept>`)
+      .join('\n');
+    const gpx = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="ViraAIS" xmlns="http://www.topografix.com/GPX/1/1">\n  <rte>\n    <name>ViraAIS Rota</name>\n${rtepts}\n  </rte>\n</gpx>`;
+    const blob = new Blob([gpx], { type: 'application/gpx+xml' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `vira-ais-rota-${Date.now()}.gpx`;
+    a.click();
+    showToast('Rota GPX olarak indirildi.');
+  });
 
   // Service Worker registration
   if ('serviceWorker' in navigator) {

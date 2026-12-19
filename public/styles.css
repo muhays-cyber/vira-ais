@@ -967,11 +967,91 @@ input:focus {
   display: block;
 }
 
+.btn-xs {
+  padding: 5px 8px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+
+.pill-btn {
+  border: 1px solid var(--border);
+  background: rgba(34, 211, 238, 0.16);
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: 'JetBrains Mono', monospace;
+  cursor: pointer;
+}
+
+/* Route Planner Bar */
+.route-bar {
+  position: fixed;
+  left: 12px;
+  right: 64px;
+  top: 84px;
+  z-index: 980;
+  background: var(--surface);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: 12px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  box-shadow: var(--shadow);
+  max-width: 520px;
+}
+
+.route-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+}
+
+.route-stats strong {
+  color: #fbbf24;
+  font-size: 14px;
+}
+
+.route-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.wp-marker {
+  background: #f59e0b;
+  color: #06111e;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
 /* Mobile adjustments */
 @media (max-width: 680px) {
-  .top-bar { padding: 8px 10px; flex-wrap: wrap; }
-  .top-actions { gap: 5px; flex-wrap: wrap; }
-  .btn { padding: 6px 9px; font-size: 12px; }
+  .top-bar { padding: 8px 10px; flex-wrap: wrap; gap: 8px; }
+  .top-actions {
+    width: 100%;
+    gap: 5px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .top-actions::-webkit-scrollbar { display: none; }
+  .btn { padding: 6px 9px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
   #btnSim { display: inline-flex; }
   .telemetry-bar {
     right: 12px;
