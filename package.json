@@ -1,0 +1,14 @@
+{
+  "name": "vira-ais",
+  "version": "1.0.0",
+  "description": "Tekneniz için AIS benzeri canlı takip, deniz haritası, çapa alarmı ve seyir defteri PWA uygulaması",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  }
+}

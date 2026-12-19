@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#06111e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>ViraAIS — Tekne Takip & Deniz Haritası</title>
+  <meta property="og:title" content="ViraAIS — Canlı Tekne Takip & Deniz Haritası" />
+  <meta property="og:description" content="Canlı AIS gemileri, OpenSeaMap deniz haritası, rüzgar tahmini ve çapa alarmı." />
+  <meta property="og:image" content="/icon-512.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="/icon-512.png" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
+</head>
+<body>
+  <div id="map"></div>
+  <canvas id="windCanvas" aria-hidden="true"></canvas>
+
+  <!-- Top HUD Bar -->
+  <header class="top-bar">
+    <div class="brand">
+      <img src="/icon-192.png" alt="ViraAIS" class="brand-icon-img" />
+      <div class="brand-text">
+        <div class="brand-name-row">
+          <span id="boatNameDisplay">S/Y Vira</span>
+          <span id="readOnlyBadge" class="badge badge-readonly hidden">CANLI İZLEME</span>
+        </div>
+        <div class="status-row">
+          <span id="wsDot" class="dot dot-warn"></span>
+          <span id="statusText">Bağlanıyor...</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <button id="btnGps" class="btn btn-primary owner-only" title="Bu cihazın GPS konumunu tekne olarak yayınla">
+        <span class="btn-dot"></span>
+        <span id="btnGpsLabel">GPS Yayınla</span>
+      </button>
+      <button id="btnSim" class="btn btn-ghost owner-only" title="Demo seyir simülasyonunu aç/kapat">
+        Simülasyon
+      </button>
+      <button id="btnTopCopyApp" class="btn btn-ghost" title="Uygulama adresini kopyala">
+        🔗 Link
+      </button>
+      <button id="btnTopCopyShare" class="btn btn-ghost owner-only" title="Aile/arkadaşlar için salt-okunur canlı izleme linkini kopyala">
+        👁️ İzleme Linki
+      </button>
+      <button id="btnNight" class="btn btn-icon" title="Gece Görüş Modu (Kırmızı Filtre)" aria-label="Gece Modu">
+        🌙
+      </button>
+    </div>
+  </header>
+
+  <!-- Anchor Alarm Banner -->
+  <div id="anchorAlarmBanner" class="alarm-banner hidden" role="alert">
+    <div class="alarm-content">
+      <span class="alarm-icon">🚨</span>
+      <div>
+        <strong>ÇAPA TARAMASI ALARMI!</strong>
+        <div id="alarmDetail">Tekne belirlenen güvenli yarıçapın dışına çıktı.</div>
+      </div>
+    </div>
+    <button id="btnSilenceAlarm" class="btn btn-danger-outline owner-only">Sustur</button>
+  </div>
+
+  <!-- Map Floating Controls -->
+  <div class="map-controls">
+    <button id="btnFollow" class="map-btn" title="Tekneyi ortala ve takip et">🎯</button>
+    <button id="btnWindLayer" class="map-btn active" title="Haritada canlı rüzgar akışı">💨</button>
+    <button id="btnSeamark" class="map-btn active" title="OpenSeaMap Deniz İşaretleri">⚓</button>
+    <button id="btnBaseLayer" class="map-btn" title="Harita katmanını değiştir (Koyu / Standart / Uydu)">🗺️</button>
+    <button id="btnClearTrack" class="map-btn owner-only" title="Haritadaki izi temizle">🧹</button>
+  </div>
+
+  <!-- Telemetry Strip (Bottom-left on desktop, above nav on mobile) -->
+  <section class="telemetry-bar" aria-label="Tekne Telemetrisi">
+    <div class="metric">
+      <span class="metric-label">SOG</span>
+      <span class="metric-value"><span id="valSog">0.0</span> <small>kn</small></span>
+    </div>
+    <div class="metric">
+      <span class="metric-label">COG</span>
+      <span class="metric-value"><span id="valCog">000</span><small>°</small></span>
+    </div>
+    <div class="metric metric-coords">
+      <span class="metric-label">KONUM (WGS84)</span>
+      <span id="valCoords" class="metric-value-sm">--°--.--'N --°--.--'E</span>
+    </div>
+    <div class="metric" id="metricWind" style="cursor:pointer;" title="Rüzgar ve 48 saatlik tahmini aç">
+      <span class="metric-label">RÜZGAR</span>
+      <span class="metric-value-sm wind-hud-val">
+        <span id="hudWindArrow" class="wind-arrow">↓</span>
+        <span id="valWind">-- kn</span>
+      </span>
+    </div>
+    <div class="metric" id="metricAnchor">
+      <span class="metric-label">ÇAPA</span>
+      <span id="valAnchor" class="metric-value-sm muted">Pasif</span>
+    </div>
+  </section>
+
+  <!-- Bottom / Side Navigation Tabs -->
+  <nav class="dock-nav" aria-label="Araçlar">
+    <button class="dock-btn" data-panel="weather">
+      <span class="dock-icon">💨</span>
+      <span>Rüzgar</span>
+    </button>
+    <button class="dock-btn" data-panel="anchor">
+      <span class="dock-icon">⚓</span>
+      <span>Çapa</span>
+    </button>
+    <button class="dock-btn" data-panel="ais">
+      <span class="dock-icon">📡</span>
+      <span>AIS <span id="aisCountBadge" class="pill">0</span></span>
+    </button>
+    <button class="dock-btn owner-only" data-panel="logbook">
+      <span class="dock-icon">📓</span>
+      <span>Seyir</span>
+    </button>
+    <button class="dock-btn owner-only" data-panel="settings">
+      <span class="dock-icon">🔗</span>
+      <span>Paylaş & Ayar</span>
+    </button>
+  </nav>
+
+  <!-- Slide-over Drawer Panel -->
+  <aside id="drawer" class="drawer hidden" aria-label="Detay Paneli">
+    <div class="drawer-header">
+      <h2 id="drawerTitle">Panel</h2>
+      <button id="btnCloseDrawer" class="btn-close" aria-label="Kapat">✕</button>
+    </div>
+
+    <!-- WEATHER / WIND PANEL -->
+    <div id="panel-weather" class="panel-body hidden">
+      <div class="card">
+        <div class="segmented segmented-4" id="weatherModelSelector" style="margin-top:0;margin-bottom:12px;">
+          <button class="seg-btn active" data-model="best_match">Otomatik</button>
+          <button class="seg-btn" data-model="ecmwf_ifs025">ECMWF</button>
+          <button class="seg-btn" data-model="icon_seamless">ICON</button>
+          <button class="seg-btn" data-model="gfs_seamless">GFS</button>
+        </div>
+
+        <div class="card-row">
+          <div>
+            <div class="label" id="weatherTimeBadge">ANLIK DURUM</div>
+            <div id="weatherMainTitle" class="big-status">Yükleniyor...</div>
+            <div id="weatherSubTitle" class="muted" style="font-size:12px;margin-top:2px;">--</div>
+          </div>
+          <div class="wind-compass" aria-label="Rüzgar Pusulası">
+            <svg viewBox="0 0 100 100" width="84" height="84">
+              <circle cx="50" cy="50" r="44" fill="rgba(4,12,22,0.65)" stroke="rgba(56,189,248,0.3)" stroke-width="2" />
+              <text x="50" y="15" text-anchor="middle" fill="#94a3b8" font-size="10" font-weight="700">K</text>
+              <text x="86" y="53" text-anchor="middle" fill="#94a3b8" font-size="10" font-weight="700">D</text>
+              <text x="50" y="92" text-anchor="middle" fill="#94a3b8" font-size="10" font-weight="700">G</text>
+              <text x="14" y="53" text-anchor="middle" fill="#94a3b8" font-size="10" font-weight="700">B</text>
+              <g id="compassWindGroup" transform="rotate(0 50 50)">
+                <line x1="50" y1="18" x2="50" y2="74" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" />
+                <polygon points="50,82 43,68 57,68" fill="#22d3ee" />
+                <circle cx="50" cy="20" r="3.5" fill="#f59e0b" />
+              </g>
+            </svg>
+          </div>
+        </div>
+
+        <div class="weather-metrics-grid">
+          <div class="w-box">
+            <span class="label">Rüzgar</span>
+            <strong id="wValSpeed">-- kn</strong>
+          </div>
+          <div class="w-box">
+            <span class="label">Sağanak (Gust)</span>
+            <strong id="wValGust">-- kn</strong>
+          </div>
+          <div class="w-box">
+            <span class="label">Dalga</span>
+            <strong id="wValWave">-- m</strong>
+          </div>
+          <div class="w-box">
+            <span class="label">Basınç / Sıcaklık</span>
+            <strong id="wValPress">-- hPa</strong>
+          </div>
+        </div>
+
+        <div class="range-group" style="margin-bottom:4px;">
+          <div class="card-row">
+            <label for="windTimeSlider">Gelecek Tahmini: <strong id="windSliderLabel">Şimdi</strong></label>
+            <button id="btnRefreshWeather" class="link-btn">Yenile</button>
+          </div>
+          <input id="windTimeSlider" type="range" min="0" max="168" step="1" value="0" />
+          <div class="slider-ticks">
+            <span>Şimdi</span>
+            <span>+1g</span>
+            <span>+3g</span>
+            <span>+5g</span>
+            <span>+7g</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="list-header">
+        <span>7 Günlük Rüzgar & Dalga Görünümü</span>
+        <span id="weatherModelInfo" class="muted">Otomatik</span>
+      </div>
+      <div id="weatherForecastList" class="forecast-list"></div>
+    </div>
+
+    <!-- ANCHOR PANEL -->
+    <div id="panel-anchor" class="panel-body hidden">
+      <div class="card">
+        <div class="card-row">
+          <div>
+            <div class="label">Çapa Durumu</div>
+            <div id="anchorStatusText" class="big-status">Pasif</div>
+          </div>
+          <div id="anchorDriftBox" class="drift-box hidden">
+            <span id="anchorDriftVal">0</span><small>m</small>
+          </div>
+        </div>
+        <div class="range-group">
+          <label for="anchorRadiusInput">Güvenli Yarıçap: <strong id="anchorRadiusLabel">45 m</strong></label>
+          <input id="anchorRadiusInput" type="range" min="15" max="250" step="5" value="45" />
+        </div>
+        <div class="btn-row owner-only">
+          <button id="btnDropAnchor" class="btn btn-primary full">⚓ Mevcut Konuma Çapa At</button>
+          <button id="btnLiftAnchor" class="btn btn-danger full hidden">Çapayı Al (Kapat)</button>
+        </div>
+        <p class="hint">
+          Tekne belirlenen yarıçapın dışına çıktığında hem görsel hem sesli alarm çalar.
+          Simülasyon modunda çapa atarak alarmı hemen test edebilirsiniz.
+        </p>
+      </div>
+    </div>
+
+    <!-- AIS PANEL -->
+    <div id="panel-ais" class="panel-body hidden">
+      <div class="card">
+        <div class="card-row">
+          <div>
+            <div class="label">AIS Veri Kaynağı</div>
+            <div id="aisStatusText" class="sub-status">Demo Trafik</div>
+          </div>
+          <span id="aisModeTag" class="tag">DEMO</span>
+        </div>
+
+        <div class="owner-only ais-config-box">
+          <div class="segmented">
+            <button id="btnAisLive" class="seg-btn active">Canlı AIS (Ücretsiz)</button>
+            <button id="btnAisDemo" class="seg-btn">Demo Trafik</button>
+          </div>
+          <div id="aisKeyGroup" class="input-group">
+            <label for="aisKeyInput">İsteğe Bağlı Open Waters Token (Anahtarsız da çalışır)</label>
+            <div class="inline-form">
+              <input id="aisKeyInput" type="password" placeholder="Opsiyonel token..." />
+              <button id="btnSaveAis" class="btn btn-primary">Kaydet</button>
+            </div>
+            <small class="hint">
+              <strong>Open Waters AIS</strong> üzerinden hesap veya anahtar gerekmeden gerçek canlı gemiler akar. İsterseniz daha yüksek limit için <a href="https://openwaters.io/api/ais/" target="_blank" rel="noopener">kişisel token</a> ekleyebilirsiniz.
+            </small>
+          </div>
+        </div>
+      </div>
+
+      <div class="list-header">
+        <span>Çevredeki Gemiler</span>
+        <span id="aisListCount" class="muted">0 gemi</span>
+      </div>
+      <div id="aisVesselList" class="vessel-list"></div>
+    </div>
+
+    <!-- LOGBOOK PANEL -->
+    <div id="panel-logbook" class="panel-body hidden">
+      <div class="card">
+        <div id="voyageIdleBox">
+          <label for="voyageTitleInput">Yeni Seyir Başlığı</label>
+          <div class="inline-form">
+            <input id="voyageTitleInput" type="text" placeholder="Örn: Kalamış → Büyükada" />
+            <button id="btnStartVoyage" class="btn btn-primary">Başlat</button>
+          </div>
+        </div>
+
+        <div id="voyageActiveBox" class="hidden">
+          <div class="card-row">
+            <div>
+              <span class="badge badge-live">KAYITTA</span>
+              <h3 id="activeVoyageTitle" style="margin:6px 0 2px;">Seyir</h3>
+              <div id="activeVoyageStats" class="muted">0.00 NM • Maks 0.0 kn</div>
+            </div>
+            <button id="btnStopVoyage" class="btn btn-danger">Bitir</button>
+          </div>
+          <div class="inline-form" style="margin-top:12px;">
+            <input id="voyageNoteInput" type="text" placeholder="Seyir notu ekle (örn: Yelken açıldı)" />
+            <button id="btnAddNote" class="btn btn-ghost">Ekle</button>
+          </div>
+          <div id="activeVoyageEntries" class="log-entries"></div>
+        </div>
+      </div>
+
+      <div class="list-header">
+        <span>Geçmiş Seyirler</span>
+        <button id="btnHidePastTrack" class="link-btn hidden">Haritadaki rotayı gizle</button>
+      </div>
+      <div id="pastVoyagesList" class="voyage-list"></div>
+    </div>
+
+    <!-- SHARE & SETTINGS PANEL -->
+    <div id="panel-settings" class="panel-body hidden">
+      <div class="card">
+        <div class="card-row">
+          <div>
+            <div class="label">Canlı Konum Paylaşım Linki</div>
+            <div class="hint" style="margin:2px 0 0;">Aileniz veya arkadaşlarınız tekneyi canlı izleyebilir (salt okunur).</div>
+          </div>
+          <label class="switch">
+            <input id="shareToggle" type="checkbox" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="inline-form" style="margin-top:10px;">
+          <input id="shareUrlInput" type="text" readonly />
+          <button id="btnCopyShare" class="btn btn-primary">Kopyala</button>
+        </div>
+        <div style="margin-top:8px;">
+          <button id="btnRegenShare" class="link-btn">Yeni link oluştur (eskiyi iptal et)</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="label" style="margin-bottom:6px;">📱 7/24 Arka Plan GPS (Traccar Client)</div>
+        <div class="hint" style="margin:0 0 10px;">
+          Teknedeki telefonda ekran kapalıyken bile Superbox üzerinden 7/24 konum ve pil göndermek için ücretsiz <strong>Traccar Client</strong> (iOS / Android) uygulamasına aşağıdaki bilgileri girin:
+        </div>
+        <div class="input-group" style="margin-top:0;">
+          <label for="traccarUrlInput">Sunucu Adresi (Server URL)</label>
+          <div class="inline-form">
+            <input id="traccarUrlInput" type="text" readonly />
+            <button id="btnCopyTraccarUrl" class="btn btn-ghost">Kopyala</button>
+          </div>
+        </div>
+        <div class="input-group">
+          <label for="traccarIdInput">Cihaz Kimliği (Device Identifier)</label>
+          <div class="inline-form">
+            <input id="traccarIdInput" type="text" readonly />
+            <button id="btnCopyTraccarId" class="btn btn-ghost">Kopyala</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="label" style="margin-bottom:8px;">📷 Tekne Fotoğrafı</div>
+        <div id="boatPhotoPreviewWrap" class="boat-photo-wrap hidden">
+          <img id="boatPhotoPreview" alt="Tekne fotoğrafı" />
+        </div>
+        <div class="inline-form" style="margin-top:8px;">
+          <label class="btn btn-primary full" style="cursor:pointer;">
+            Fotoğraf Seç / Yükle
+            <input id="boatPhotoInput" type="file" accept="image/*" class="hidden" />
+          </label>
+          <button id="btnDeleteBoatPhoto" type="button" class="btn btn-danger hidden">Sil</button>
+        </div>
+        <p class="hint">Yüklediğiniz fotoğraf haritada teknenize tıklayınca ve paylaşım linkinde görünür.</p>
+      </div>
+
+      <div class="card">
+        <div class="label" style="margin-bottom:10px;">Tekne Bilgileri</div>
+        <form id="boatForm" class="form-grid">
+          <label>
+            Tekne Adı
+            <input id="inputBoatName" type="text" required />
+          </label>
+          <label>
+            MMSI (9 Hane)
+            <input id="inputBoatMmsi" type="text" maxlength="9" />
+          </label>
+          <label>
+            Çağrı İşareti (Callsign)
+            <input id="inputBoatCallsign" type="text" maxlength="12" />
+          </label>
+          <label>
+            Tekne Tipi
+            <input id="inputBoatType" type="text" />
+          </label>
+          <label>
+            Boy (m)
+            <input id="inputBoatLength" type="number" step="0.1" />
+          </label>
+          <label>
+            En (m)
+            <input id="inputBoatBeam" type="number" step="0.1" />
+          </label>
+          <button type="submit" class="btn btn-primary full" style="grid-column: 1 / -1;">Kaydet</button>
+        </form>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Admin PIN Modal (shown when ADMIN_PIN is enabled on server) -->
+  <div id="pinModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="brand-icon" style="margin:0 auto 10px;">🔒</div>
+      <h3 style="margin:0 0 6px;text-align:center;">ViraAIS Yönetici Girişi</h3>
+      <p class="hint" style="text-align:center;margin:0 0 14px;">
+        Tekne ayarları ve çapa kontrolü için yönetici PIN kodunu girin.
+      </p>
+      <form id="pinForm" class="inline-form">
+        <input id="pinInput" type="password" placeholder="PIN kodu..." autocomplete="current-password" required />
+        <button type="submit" class="btn btn-primary">Giriş</button>
+      </form>
+      <div id="pinError" class="hint" style="color:#f87171;text-align:center;"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/app.js?v=7"></script>
+</body>
+</html>

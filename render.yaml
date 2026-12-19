@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: vira-ais
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: ADMIN_PIN
+        generateValue: true
+      - key: AISSTREAM_API_KEY
+        sync: false
+      - key: TRACCAR_DEVICE_ID
+        sync: false
